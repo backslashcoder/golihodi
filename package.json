@@ -1,0 +1,24 @@
+{
+  "name": "golihodi",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @goli/client",
+    "build": "npm run build -w @goli/client",
+    "preview": "npm run preview -w @goli/client",
+    "typecheck": "tsc -p packages/sim && tsc -p packages/bot && tsc -p apps/client",
+    "test": "npm run test:sim && npm run test:bots",
+    "test:sim": "npm run test -w @goli/sim",
+    "test:determinism": "tsx packages/sim/test/determinism.ts",
+    "test:bots": "npm run test -w @goli/bot"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}

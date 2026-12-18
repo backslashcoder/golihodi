@@ -1,0 +1,14 @@
+{
+  "name": "@goli/bot",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "test": "tsx test/repeat.ts && tsx test/arena.ts"
+  },
+  "dependencies": {
+    "@goli/sim": "*"
+  }
+}
