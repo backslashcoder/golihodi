@@ -1,5 +1,19 @@
+import type { SurfaceId } from '@goli/sim';
+
+/** Rolling rumble per surface: band centre (Hz), loudness, and filter Q. */
+const ROLL: Record<SurfaceId, { freq: number; gain: number; q: number }> = {
+  dust: { freq: 520, gain: 0.5, q: 0.8 },
+  sand: { freq: 2200, gain: 0.35, q: 0.6 },
+  mud: { freq: 180, gain: 0.25, q: 1.2 },
+  stone: { freq: 1100, gain: 0.8, q: 1.4 },
+  wood: { freq: 260, gain: 1, q: 2.5 },
+};
+
 /** Synthesised sound effects (no audio files): glass clicks, thuds, the pit, a chime. */
 export class Sfx {
+  private surface: SurfaceId = 'dust';
+  private rollGain: GainNode | null = null;
+  private rollFilter: BiquadFilterNode | null = null;
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
@@ -19,6 +33,17 @@ export class Sfx {
       this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const d = this.noise.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      // A looping noise bed for rolling, silent until balls move.
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noise;
+      src.loop = true;
+      this.rollFilter = this.ctx.createBiquadFilter();
+      this.rollFilter.type = 'bandpass';
+      this.rollGain = this.ctx.createGain();
+      this.rollGain.gain.value = 0;
+      src.connect(this.rollFilter).connect(this.rollGain).connect(this.master);
+      src.start();
+      this.setSurface(this.surface);
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
   }
@@ -84,11 +109,45 @@ export class Sfx {
     this.tone(900, 0.04, 0.08 + power * 0.1, 'triangle');
   }
 
-  /** Ball into the mud bank. */
+  setSurface(id: SurfaceId) {
+    this.surface = id;
+    if (this.rollFilter) {
+      this.rollFilter.frequency.value = ROLL[id].freq;
+      this.rollFilter.Q.value = ROLL[id].q;
+    }
+  }
+
+  /** Rolling noise: `speed` is the total speed of balls on the ground (cm/s). */
+  roll(speed: number) {
+    if (!this.ctx || !this.rollGain) return;
+    const level = Math.min(0.22, (speed / 2500) * ROLL[this.surface].gain);
+    this.rollGain.gain.setTargetAtTime(level, this.ctx.currentTime, 0.05);
+  }
+
+  /** Ball into the bank: mud thump, sand hiss, wet squelch, stone crack or wood knock. */
   thud(speed: number) {
     const v = Math.min(1, speed / 200);
     if (v < 0.05) return;
-    this.burst(0.12, 0.4 * v, 'lowpass', 260);
+    switch (this.surface) {
+      case 'sand':
+        this.burst(0.1, 0.25 * v, 'bandpass', 1800, 0.7);
+        break;
+      case 'mud':
+        this.burst(0.14, 0.35 * v, 'lowpass', 180);
+        this.tone(140, 0.12, 0.15 * v, 'sine', 0, 70);
+        break;
+      case 'stone':
+        this.burst(0.04, 0.4 * v, 'highpass', 2500);
+        this.tone(1300 + Math.random() * 300, 0.05, 0.12 * v, 'triangle');
+        break;
+      case 'wood':
+        this.tone(210 + Math.random() * 30, 0.16, 0.3 * v, 'sine');
+        this.tone(420, 0.08, 0.12 * v, 'triangle');
+        this.burst(0.03, 0.15 * v, 'bandpass', 900, 2);
+        break;
+      default:
+        this.burst(0.12, 0.4 * v, 'lowpass', 260);
+    }
   }
 
   /** Into the pit: a hollow drop and a rattle. */

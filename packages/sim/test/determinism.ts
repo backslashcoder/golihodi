@@ -9,7 +9,7 @@ const ms = performance.now() - t0;
 const b = runScenario();
 
 console.log(`shots hashed: ${a.hashes.length}  (${ms.toFixed(0)} ms)`);
-console.log(`marbles won: ring ${a.won[0]!.join('-')}, hole ${a.won[1]!.join('-')}`);
+console.log(`marbles won per game (surface x variant): ${a.won.map((w) => w.join('-')).join('  ')}`);
 console.log(`final hash: ${a.final}`);
 
 if (a.hashes.join() !== b.hashes.join()) {

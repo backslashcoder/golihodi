@@ -1,17 +1,18 @@
-import { SHOT, type Variant } from './constants.ts';
+import { SHOT, SURFACES, type SurfaceId, type Variant } from './constants.ts';
 import { GroundSim, marbleCount, placePoint, type ShotInput } from './ground.ts';
 import { finishShot, newMatch } from './rules.ts';
 
 /**
- * A fixed script of shots on both variants, played through the real physics
+ * A fixed script of shots on both variants and every surface, played through the real physics
  * and rules. Used by the determinism check in Node and in the browser: the
  * same script must give the same hashes everywhere.
  */
 export function runScenario(): { hashes: string[]; final: string; won: number[][] } {
   const hashes: string[] = [];
   const won: number[][] = [];
-  for (const variant of ['ring', 'hole'] as Variant[]) {
-    const sim = new GroundSim({ variant, players: 2, seed: 1234 });
+  for (const surface of Object.keys(SURFACES) as SurfaceId[]) {
+    for (const variant of ['ring', 'hole'] as Variant[]) {
+    const sim = new GroundSim({ variant, surface, players: 2, seed: 1234 });
     let m = newMatch(variant, 2, marbleCount(variant));
     hashes.push(sim.hash());
     for (let k = 0; k < 10 && !m.over; k++) {
@@ -34,6 +35,7 @@ export function runScenario(): { hashes: string[]; final: string; won: number[][
     }
     won.push(m.won);
     sim.dispose();
+    }
   }
   return { hashes, final: hashes[hashes.length - 1]!, won };
 }

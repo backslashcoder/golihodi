@@ -1,15 +1,16 @@
 import './styles.css';
-import { initPhysics, runScenario, type Variant } from '@goli/sim';
+import { initPhysics, runScenario, type SurfaceId, type Variant } from '@goli/sim';
 import { BOT_NAMES, type Level } from '@goli/bot';
 import { Game } from './game.ts';
 import { Hud } from './hud.ts';
-import { SEAT_COLORS, type GameConfig, type Seat } from './types.ts';
+import { SEAT_COLORS, SURFACE_INFO, type GameConfig, type Seat } from './types.ts';
 
 await initPhysics();
 
 interface MenuState {
   mode: 'solo' | 'local';
   variant: Variant;
+  surface: SurfaceId;
   level: Level;
   bots: number;
   players: number;
@@ -17,7 +18,7 @@ interface MenuState {
 }
 
 const KEY = 'goli.menu';
-const defaults: MenuState = { mode: 'solo', variant: 'ring', level: 'normal', bots: 1, players: 2, names: ['Asha', 'Ravi', 'Zoya', 'Kabir'] };
+const defaults: MenuState = { mode: 'solo', variant: 'ring', surface: 'dust', level: 'normal', bots: 1, players: 2, names: ['Asha', 'Ravi', 'Zoya', 'Kabir'] };
 let menu: MenuState = { ...defaults, ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<MenuState>) };
 const save = () => localStorage.setItem(KEY, JSON.stringify(menu));
 
@@ -28,7 +29,7 @@ const menuRoot = document.getElementById('menu')!;
 const hud: Hud = new Hud(hudRoot, {
   onMenu: () => showMenu(),
   onView: () => game.toggleOverhead(),
-  onSound: (): boolean => game.sfx.toggleMute(),
+  onSound: (): boolean => game.toggleMute(),
   onRematch: () => {
     hud.hideEnd();
     game.rematch();
@@ -57,6 +58,9 @@ function renderMenu() {
       <label>Game</label>
       ${seg('variant', [['ring', 'Ring'], ['hole', 'Hole']], menu.variant)}
       <p class="sub">${menu.variant === 'ring' ? 'Knock marbles out of the chalk circle.' : 'Flick marbles into the little pit.'}</p>
+      <label>Ground</label>
+      ${seg('surface', (Object.keys(SURFACE_INFO) as SurfaceId[]).map((id) => [id, SURFACE_INFO[id].label] as [string, string]), menu.surface)}
+      <p class="sub">${SURFACE_INFO[menu.surface].blurb}</p>
       ${
         solo
           ? `<label>Opponents</label>${seg('bots', [['1', '1'], ['2', '2'], ['3', '3']], String(menu.bots))}
@@ -74,7 +78,8 @@ function renderMenu() {
           <li>Press on <b>your goli</b> (the coloured shooter), drag <b>back</b>, and let go. It shoots the opposite way. Drag further for more power.</li>
           <li>The dotted line shows your aim and stops at the first marble you'd hit.</li>
           <li><b>Ring:</b> knock marbles out of the chalk circle to win them. Win one and keep your goli inside, and you shoot again. If your goli rolls out, your turn ends and next time you start from the chalk line.</li>
-          <li><b>Hole:</b> flick marbles into the pit to win them. Pot one and you shoot again from where your goli stopped. Miss, or drop your own goli in, and the turn passes.</li>
+          <li><b>Hole:</b> flick marbles into the pit to win them. Pot one and you shoot again from where your goli stopped. Miss, or drop your own goli in, and the turn passes. Marbles that stop on the chalk line are put back inside it.</li>
+          <li><b>Ground:</b> sand and mud swallow a roll, so flick hard. Stone and wood are slick and bouncy, so a light touch goes a long way.</li>
           <li>When your goli is in hand, slide it along the chalk line to choose where to shoot from.</li>
           <li>Most marbles wins. <kbd>T</kbd> overhead view, <kbd>M</kbd> sound, <kbd>Esc</kbd> cancels a drag.</li>
         </ul>
@@ -126,7 +131,7 @@ function startGame() {
       bot: null,
     }));
   }
-  const config: GameConfig = { variant: menu.variant, seats, seed: (Math.random() * 2 ** 31) | 0, mode: menu.mode };
+  const config: GameConfig = { variant: menu.variant, surface: menu.surface in SURFACE_INFO ? menu.surface : 'dust', seats, seed: (Math.random() * 2 ** 31) | 0, mode: menu.mode };
   menuRoot.classList.add('hidden');
   hudRoot.classList.remove('hidden');
   game.start(config);

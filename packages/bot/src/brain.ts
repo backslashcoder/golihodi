@@ -3,7 +3,6 @@ import {
   HOLE,
   MARBLE,
   RING,
-  ROLL_DECEL,
   SHOOTER,
   SHOT,
   gaussian,
@@ -15,6 +14,7 @@ import {
   type BallState,
   type GroundSnapshot,
   type ShotInput,
+  type Surface,
   type Variant,
 } from '@goli/sim';
 import { LEVELS, type Level } from './profiles.ts';
@@ -67,11 +67,42 @@ const MASS_S = SHOOTER.density * SHOOTER.radius ** 3;
 const MASS_M = MARBLE.density * MARBLE.radius ** 3;
 /** Speed passed to a marble per unit of shooter speed, in a head-on hit. */
 const TRANSFER = ((1 + MARBLE.restitution) * MASS_S) / (MASS_S + MASS_M);
+/**
+ * A flicked goli, and a marble it strikes, both start out sliding with no
+ * spin. Friction turns the slide into a roll at 5/7 of the speed (a solid
+ * sphere), so rolling speed is 5/7 of the launch or impact speed.
+ */
+const SLIDE_TO_ROLL = 5 / 7;
 
-/** Power (0..1) that launches at `speed` cm/s: the inverse of the sim's shotSpeed(). */
-function powerFor(speed: number) {
-  const t = (speed - SHOT.minSpeed) / (SHOT.maxSpeed - SHOT.minSpeed);
+/** Power (0..1) that launches at `speed` cm/s on a surface: the inverse of the sim's shotSpeed(). */
+function powerFor(speed: number, sf: Surface) {
+  const t = (speed - sf.minSpeed) / (sf.maxSpeed - sf.minSpeed);
   return Math.max(0, t) ** (1 / SHOT.curve);
+}
+
+/**
+ * Distance a ball rolls while slowing from v0 to v1, under rolling resistance
+ * `a` (cm/s²) plus drag `k` (1/s): dv/dt = -a - k·v.
+ */
+function rollDistance(v0: number, v1: number, a: number, k: number) {
+  if (v0 <= v1) return 0;
+  return (v0 - v1) / k - (a / (k * k)) * Math.log((a + k * v0) / (a + k * v1));
+}
+
+/**
+ * Launch speed that still has `v1` left after rolling `dist`. Drag matters on
+ * slick ground (wood, stone), where a roll lasts long; rolling resistance
+ * alone would undershoot there.
+ */
+function speedNeeded(dist: number, v1: number, a: number, k: number) {
+  let lo = v1;
+  let hi = v1 + 2000;
+  for (let it = 0; it < 32; it++) {
+    const mid = (lo + hi) / 2;
+    if (rollDistance(mid, v1, a, k) < dist) lo = mid;
+    else hi = mid;
+  }
+  return hi;
 }
 
 /** Distance along unit direction d from p to the ring's edge (p inside the ring). */
@@ -129,14 +160,24 @@ function balls(states: BallState[], marbles: number): Ball[] {
  * (or toward the pit), from every sensible starting spot, plus a spread of
  * plain aims so there is always something to try.
  */
-function candidates(variant: Variant, states: BallState[], marbles: number, me: number, placements: number, rand: () => number): Plan[] {
+function candidates(
+  variant: Variant,
+  sf: Surface,
+  states: BallState[],
+  marbles: number,
+  me: number,
+  placements: number,
+  rand: () => number,
+): Plan[] {
   const all = balls(states, marbles);
   const selfIdx = marbles + me;
   const mine = states[selfIdx]!;
   const inHand = mine.status === 'hand';
   const Lr = launchRadius(variant);
   const plans: Plan[] = [];
-  const reach = SHOT.maxSpeed;
+  const reach = sf.maxSpeed;
+  const decel = sf.rollDecel;
+  const drag = MARBLE.linearDamping;
 
   const starts: { x: number; z: number; place: number | null }[] = [];
   if (inHand) {
@@ -149,7 +190,12 @@ function candidates(variant: Variant, states: BallState[], marbles: number, me: 
     starts.push({ x: mine.pos.x, z: mine.pos.z, place: null });
   }
 
-  const addShot = (sx: number, sz: number, place: number | null, target: Ball, dx: number, dz: number, travel: number) => {
+  // Power spreads: the model is rough, so try around its estimate. The
+  // cleanest line (goli straight behind the marble) gets a wide sweep, which
+  // also finds narrow windows like a pot on heavy sand.
+  const NARROW = variant === 'ring' ? [0.92, 1.05, 1.25] : [0.9, 1.0, 1.12];
+  const WIDE = [0.7, 0.8, 0.9, 1.0, 1.1, 1.22, 1.36];
+  const addShot = (sx: number, sz: number, place: number | null, target: Ball, dx: number, dz: number, travel: number, wide = false) => {
     const gap = target.r + SHOOTER.radius;
     const cx = target.x - dx * gap;
     const cz = target.z - dz * gap;
@@ -160,14 +206,16 @@ function candidates(variant: Variant, states: BallState[], marbles: number, me: 
     const cos = (ax * dx + az * dz) / D;
     if (cos < 0.35) return; // too thin a cut
     if (!pathClear(sx, sz, cx, cz, all, target.i, selfIdx)) return;
-    const vm = Math.sqrt(2 * ROLL_DECEL * travel);
+    // Rolling speed the marble needs, then the impact that gives it (after its slide).
+    const vm = speedNeeded(travel, 0, decel, drag) / SLIDE_TO_ROLL;
     const vc = vm / (TRANSFER * cos);
-    const v0 = Math.sqrt(vc * vc + 2 * ROLL_DECEL * D * 1.15);
+    // The goli must still be rolling at vc on arrival, after its own launch slide.
+    const v0 = speedNeeded(D * 1.08, vc, decel, drag) / SLIDE_TO_ROLL;
     const feasible = v0 <= reach;
-    const base = powerFor(Math.min(v0, reach));
+    const base = powerFor(Math.min(v0, reach), sf);
     const prior = cos * cos * (feasible ? 1 : 0.35) / (1 + D / 45);
     const angle = Math.atan2(az, ax);
-    const mults = variant === 'ring' ? [0.92, 1.05, 1.25] : [0.97, 1.08];
+    const mults = wide ? WIDE : NARROW;
     for (const m of mults) plans.push({ angle, power: Math.min(1, Math.max(0.05, base * m)), place, prior });
   };
 
@@ -192,7 +240,7 @@ function candidates(variant: Variant, states: BallState[], marbles: number, me: 
         // The spot on the chalk circle directly behind the ghost ball.
         const gap = t.r + SHOOTER.radius;
         const s = backToCircle(t.x - dx * gap, t.z - dz * gap, dx, dz, Lr);
-        if (s) addShot(s.x, s.z, Math.atan2(s.z, s.x), t, dx, dz, travel);
+        if (s) addShot(s.x, s.z, Math.atan2(s.z, s.x), t, dx, dz, travel, variant === 'hole');
         for (const st of starts) addShot(st.x, st.z, st.place, t, dx, dz, travel);
       } else {
         addShot(mine.pos.x, mine.pos.z, null, t, dx, dz, travel);
@@ -276,6 +324,7 @@ export function chooseShot(req: BotRequest): BotDecision {
   const g = new GroundSim(req.snapshot);
   const states = g.states();
   const variant = g.setup.variant;
+  const surface = g.surface;
   const marbles = g.marbles;
   g.dispose();
   let considered = 0;
@@ -293,7 +342,7 @@ export function chooseShot(req: BotRequest): BotDecision {
   };
 
   // 1. Geometric candidates, best first; simulate as many as the level allows.
-  const plans = candidates(variant, states, marbles, req.me, lv.placements, rand);
+  const plans = candidates(variant, surface, states, marbles, req.me, lv.placements, rand);
   plans.sort((a, b) => b.prior - a.prior);
   let scored: Scored[] = [];
   for (const p of plans.slice(0, lv.budget)) {

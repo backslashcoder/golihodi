@@ -8,13 +8,15 @@ import {
   MARBLE,
   MAX_SHOT_STEPS,
   RING,
-  ROLL_DECEL,
   SETTLE_ANG,
   SETTLE_LIN,
   SETTLE_STEPS,
   SHOOTER,
   SHOT,
   launchRadius,
+  surfaceOf,
+  type Surface,
+  type SurfaceId,
   type Variant,
 } from './constants.ts';
 import { Fnv1a } from './hash.ts';
@@ -69,6 +71,8 @@ export interface ShotInput {
 
 export interface Setup {
   variant: Variant;
+  /** What the ground is made of (default dust). */
+  surface?: SurfaceId;
   /** 2-4 players, each with one shooter. */
   players: number;
   /** Varies the starting layout. Any 32-bit integer. */
@@ -125,10 +129,10 @@ export function isValidShot(s: ShotInput): boolean {
   );
 }
 
-/** Launch speed (cm/s) for an integer power. A curve gives finer control of soft shots. */
-export function shotSpeed(power: number): number {
+/** Launch speed (cm/s) for an integer power on a surface. A curve gives finer control of soft shots. */
+export function shotSpeed(power: number, surface: Surface): number {
   const p = power / SHOT.powerScale;
-  return SHOT.minSpeed + (SHOT.maxSpeed - SHOT.minSpeed) * p ** SHOT.curve;
+  return surface.minSpeed + (surface.maxSpeed - surface.minSpeed) * p ** SHOT.curve;
 }
 
 /** Point on the launch circle for a placement angle (milliradians). */
@@ -185,6 +189,8 @@ export class GroundSim {
   readonly world: RAPIER.World;
   readonly setup: Setup;
   readonly marbles: number;
+  /** The ground's physical properties, from setup.surface. */
+  readonly surface: Surface;
   private readonly events: RAPIER.EventQueue;
   private readonly bodies: RAPIER.RigidBody[] = [];
   private readonly owner = new Map<number, number>();
@@ -202,6 +208,7 @@ export class GroundSim {
     if ('bytes' in source) {
       // Restore an exact copy of a settled ground (bots search on copies).
       this.setup = { ...source.setup };
+      this.surface = surfaceOf(this.setup.surface);
       this.marbles = marbleCount(this.setup.variant);
       this.world = RAPIER.World.restoreSnapshot(source.bytes);
       this.world.timestep = DT;
@@ -219,7 +226,8 @@ export class GroundSim {
       return;
     }
 
-    this.setup = { ...source };
+    this.setup = { ...source, surface: source.surface ?? 'dust' };
+    this.surface = surfaceOf(this.setup.surface);
     if (this.setup.players < 2 || this.setup.players > 4) throw new Error('2-4 players');
     this.marbles = marbleCount(this.setup.variant);
     this.world = new RAPIER.World({ x: 0, y: GRAVITY, z: 0 });
@@ -244,17 +252,20 @@ export class GroundSim {
 
   private buildGround() {
     const g = GROUND;
+    const sf = this.surface;
+    const Min = RAPIER.CoefficientCombineRule.Min;
     if (this.setup.variant === 'ring') {
       this.world.createCollider(
         RAPIER.ColliderDesc.cuboid(g.half + 6, 2, g.half + 6)
           .setTranslation(0, -2, 0)
-          .setFriction(g.friction)
-          .setRestitution(g.restitution),
+          .setFriction(sf.friction)
+          .setRestitution(sf.restitution)
+          .setRestitutionCombineRule(Min),
       );
     } else {
-      this.world.createCollider(pitGround().setFriction(g.friction).setRestitution(g.restitution));
+      this.world.createCollider(pitGround().setFriction(sf.friction).setRestitution(sf.restitution).setRestitutionCombineRule(Min));
     }
-    // The low mud bank round the patch.
+    // The low bank round the patch (mud, sand, stone or timber, by surface).
     const t = 2;
     const h = g.bankHeight / 2;
     const walls: [number, number, number, number][] = [
@@ -267,8 +278,9 @@ export class GroundSim {
       const c = this.world.createCollider(
         RAPIER.ColliderDesc.cuboid(hx, h, hz)
           .setTranslation(x, h, z)
-          .setFriction(0.4)
-          .setRestitution(g.bankRestitution),
+          .setFriction(sf.bankFriction)
+          .setRestitution(sf.bankRestitution)
+          .setRestitutionCombineRule(Min),
       );
       this.bankColliders.add(c.handle);
     }
@@ -340,7 +352,7 @@ export class GroundSim {
       this.dropped[i] = false;
     }
     const angle = input.angle / SHOT.angleScale;
-    const speed = shotSpeed(input.power);
+    const speed = shotSpeed(input.power, this.surface);
     body.setLinvel({ x: Math.cos(angle) * speed, y: 0, z: Math.sin(angle) * speed }, true);
     body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.moving = true;
@@ -404,16 +416,19 @@ export class GroundSim {
    * Plain IEEE arithmetic only (+ - * / sqrt), so it is exact everywhere.
    */
   private rollingResistance() {
-    const dv = ROLL_DECEL * DT;
+    const dv = this.surface.rollDecel * DT;
     for (let i = 0; i < this.bodies.length; i++) {
       if (this.status[i] !== 'ground') continue;
       const body = this.bodies[i]!;
       if (body.isSleeping()) continue;
       const radius = i < this.marbles ? MARBLE.radius : SHOOTER.radius;
       const t = body.translation();
-      // Only while touching the ground or the pit floor (not airborne, not on the pit wall).
-      const onGround = t.y <= radius + 0.05 && t.y >= radius - 0.05;
-      const onPitFloor = t.y <= radius - HOLE.pitDepth + 0.05 && t.y >= radius - HOLE.pitDepth - 0.05;
+      // Only while touching the ground or the pit floor (not airborne, not on
+      // the pit wall). A rolling ball sits a little into the ground (the
+      // solver's contact tolerance is about 0.1 cm), so the band reaches below.
+      const onGround = t.y <= radius + 0.08 && t.y >= radius - 0.3;
+      const floor = radius - HOLE.pitDepth;
+      const onPitFloor = t.y <= floor + 0.08 && t.y >= floor - 0.3;
       if (!onGround && !onPitFloor) continue;
       const v = body.linvel();
       const speed = len2(v.x, v.z);
@@ -467,15 +482,15 @@ export class GroundSim {
   }
 
   /**
-   * Hole variant: a marble that rolled past the chalk circle is put back just
-   * inside it, on the same bearing, slid along the circle until it touches
+   * Hole variant: a marble that rolled onto or past the chalk circle is put
+   * back inside it, on the same bearing, slid along the circle until it touches
    * nothing. Plain arithmetic, so it is exact everywhere.
    */
   private returnToCircle(i: number) {
     const b = this.bodies[i]!;
     const t = b.translation();
     const d = len2(t.x, t.z);
-    if (d <= HOLE.throwRadius) return;
+    if (d <= HOLE.throwRadius - HOLE.returnClear) return;
     const r = HOLE.throwRadius - HOLE.returnInset;
     let ux = t.x / d;
     let uz = t.z / d;

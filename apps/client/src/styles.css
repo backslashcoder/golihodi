@@ -46,7 +46,7 @@ body { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color
 }
 .left-pill:empty { display: none; }
 .left-pill {
-  position: absolute; left: calc(env(safe-area-inset-left) + 8px); top: calc(env(safe-area-inset-top) + 56px);
+  align-self: center;
   font-size: 12px; font-weight: 800; color: #fff4e2; background: rgba(59, 36, 20, 0.55); padding: 3px 9px; border-radius: 999px;
 }
 .toast {
@@ -118,6 +118,7 @@ kbd { background: #ecd5b2; border-radius: 4px; padding: 0 5px; font-size: 12px; 
 .standings li:first-child { background: #ffe58a; }
 .row { display: flex; gap: 10px; justify-content: center; }
 @media (max-width: 420px) {
+  .seg[data-name="surface"] button { font-size: 13px; padding: 11px 2px; }
   .chip { font-size: 12px; padding: 4px 8px 4px 5px; }
   .chip-name { max-width: 5.5em; }
   .toast { font-size: 17px; }

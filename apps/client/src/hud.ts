@@ -64,6 +64,8 @@ export class Hud {
         </div>`,
       )
       .join('');
+    // The marbles-left pill flows after the chips, so it never covers a wrapped row.
+    this.bar.appendChild(this.leftEl);
     this.hideEnd();
   }
 
@@ -79,6 +81,13 @@ export class Hud {
       }
     });
     this.leftEl.textContent = m.left > 0 ? `${m.left} marble${m.left === 1 ? '' : 's'} left` : '';
+  }
+
+  /** Centre of player i's tally (CSS px), where won marbles fly to. */
+  chipCenter(i: number): { x: number; y: number } {
+    const el = this.bar.querySelector<HTMLElement>(`.chip[data-i="${i}"] .chip-count`);
+    const r = el?.getBoundingClientRect();
+    return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: innerWidth / 2, y: 30 };
   }
 
   setHint(text: string | null) {
